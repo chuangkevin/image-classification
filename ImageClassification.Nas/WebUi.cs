@@ -1,10 +1,15 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace ImageClassification.Nas;
 
-/// <summary>唯讀進度網頁：GET / 回頁面，GET /api/status 回 JSON。只在區網／tailnet 用。</summary>
+/// <summary>
+/// 進度網頁：GET / 回頁面，GET /api/status 回 JSON。只在區網／tailnet 用。
+/// 唯一能改東西的是儲存目標：GET /api/dirs 瀏覽資料夾、POST /api/target 選定、POST /api/target/forget 移出常用。
+/// POST 必須是 application/json 並帶 X-Sd-Import 標頭，別的網站的跨站請求會被瀏覽器的 preflight 擋下。
+/// </summary>
 public static class WebUi
 {
     private static readonly JsonSerializerOptions Json = new()
@@ -52,6 +57,16 @@ public static class WebUi
                 body = JsonSerializer.SerializeToUtf8Bytes(Status.Instance.Snapshot(), Json);
                 ctx.Response.ContentType = "application/json; charset=utf-8";
             }
+            else if (path == "/api/dirs" && ctx.Request.HttpMethod == "GET")
+            {
+                body = JsonSerializer.SerializeToUtf8Bytes(Target.Instance.List(ctx.Request.QueryString["path"]), Json);
+                ctx.Response.ContentType = "application/json; charset=utf-8";
+            }
+            else if (path is "/api/target" or "/api/target/forget")
+            {
+                body = JsonSerializer.SerializeToUtf8Bytes(ChangeTarget(ctx, path), Json);
+                ctx.Response.ContentType = "application/json; charset=utf-8";
+            }
             else if (path == "/")
             {
                 body = Encoding.UTF8.GetBytes(Page);
@@ -83,6 +98,41 @@ public static class WebUi
         {
             try { ctx.Response.Close(); } catch { }
         }
+    }
+
+    private static object ChangeTarget(HttpListenerContext ctx, string path)
+    {
+        var req = ctx.Request;
+        if (req.HttpMethod != "POST" || req.ContentType?.StartsWith("application/json") != true || req.Headers["X-Sd-Import"] != "1")
+        {
+            ctx.Response.StatusCode = 400;
+            return new { error = "請從進度網頁操作" };
+        }
+        string? target;
+        try
+        {
+            using var reader = new StreamReader(req.InputStream, Encoding.UTF8);
+            target = JsonNode.Parse(reader.ReadToEnd())?["path"]?.GetValue<string>();
+        }
+        catch
+        {
+            target = null;
+        }
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            ctx.Response.StatusCode = 400;
+            return new { error = "沒有指定資料夾" };
+        }
+        if (path == "/api/target/forget")
+        {
+            Target.Instance.Forget(target);
+        }
+        else if (!Target.Instance.Set(target, out var error))
+        {
+            ctx.Response.StatusCode = 400;
+            return new { error };
+        }
+        return Target.Instance.Snapshot();
     }
 
     private static readonly Dictionary<string, byte[]> Icons = new();
@@ -144,6 +194,7 @@ public static class WebUi
 :root{--bg:#f6f7f9;--card:#fff;--fg:#1d2330;--muted:#6b7280;--line:#e5e7eb;--accent:#2563eb;--ok:#15803d;--warn:#b45309;--bad:#b91c1c;--bar:#e8edf5}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--fg:#e6e8ec;--muted:#9aa1ad;--line:#262b35;--accent:#60a5fa;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--bar:#232833}}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif}
 main{max-width:860px;margin:0 auto;padding:calc(20px + env(safe-area-inset-top)) 16px calc(40px + env(safe-area-inset-bottom))}
 header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:16px}
@@ -165,11 +216,42 @@ th.n,td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .scroll{overflow-x:auto}
 pre{margin:0;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-all;color:var(--muted);max-height:260px;overflow:auto}
 .cur{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.path{word-break:break-all}
+button{font:inherit;font-size:14px;padding:6px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line);border-radius:999px;font-size:13px;overflow:hidden}
+.chip>a{padding:3px 10px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip>b{padding:3px 8px 3px 2px;cursor:pointer;color:var(--muted);font-weight:400}
+.chip.on{border-color:var(--accent);color:var(--accent)}
+.crumbs{font-size:13px;margin-top:12px;word-break:break-all}
+.crumbs a{color:var(--accent);cursor:pointer}
+.dirs{list-style:none;margin:8px 0 0;padding:0;border:1px solid var(--line);border-radius:8px;max-height:320px;overflow:auto}
+.dirs li{padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.dirs li:last-child{border-bottom:0}
+.dirs li:hover{background:var(--bar)}
+.dirs li::before{content:"📁 "}
+.dirs .none{color:var(--muted);cursor:default}.dirs .none::before{content:""}
 </style>
 </head>
 <body>
 <main>
 <header><h1>記憶卡匯入</h1><span class="sub" id="host"></span></header>
+
+<section>
+  <h2>儲存目標</h2>
+  <div class="big path" id="tCur">—</div>
+  <div class="cur" id="tNote">插卡後存到這裡，底下依「品牌/型號/日期」分資料夾</div>
+  <div class="chips" id="tRecent"></div>
+  <div class="row" id="tActions"><button id="tChange">變更資料夾…</button><span class="bad" id="tErr"></span></div>
+  <div id="picker" hidden>
+    <div class="crumbs" id="pCrumbs"></div>
+    <ul class="dirs" id="pDirs"></ul>
+    <div class="row"><button class="primary" id="pPick">存到這個資料夾</button><button id="pCancel">取消</button><span class="bad" id="pErr"></span></div>
+  </div>
+</section>
 
 <section>
   <h2>目前的卡</h2>
@@ -211,15 +293,89 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;
 const t = d => d ? new Date(d).toLocaleTimeString("zh-TW", {hour12:false}) : "";
 const dur = s => { if (s == null) return "—"; s = Math.max(0, Math.round(s)); const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60; return h ? `${h} 時 ${m} 分` : m ? `${m} 分 ${x} 秒` : `${x} 秒`; };
 const since = d => d ? dur((Date.now() - new Date(d)) / 1000) : "";
+// /volume1/photo/a/b → photo › a › b
+const pretty = p => p ? p.replace(/^\/volume\d+\//, "").split("/").join(" › ") : "—";
+
+let target = null, targetKey = "", pickerPath = null;
+async function post(url, path) {
+  const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json", "X-Sd-Import":"1"}, body:JSON.stringify({path})});
+  const j = await r.json().catch(() => ({error:"服務沒有回應"}));
+  if (!r.ok) throw new Error(j.error || "失敗");
+  return j;
+}
+function renderTarget(tg) {
+  const key = JSON.stringify(tg);
+  if (key === targetKey) return;
+  target = tg; targetKey = key;
+  $("tCur").textContent = pretty(tg.current);
+  $("tCur").title = tg.current;
+  const list = [tg.default, ...tg.recent.filter(r => r !== tg.default)];
+  $("tRecent").innerHTML = list.map(p => {
+    const label = esc(pretty(p)) + (p === tg.default ? "（預設）" : "");
+    const x = p === tg.default ? "" : `<b data-forget="${esc(p)}" title="移出常用">×</b>`;
+    return `<span class="chip${p === tg.current ? " on" : ""}"><a data-pick="${esc(p)}" title="${esc(p)}">${label}</a>${x}</span>`;
+  }).join("");
+}
+async function choose(path, errEl) {
+  errEl.textContent = "";
+  try { renderTarget(await post("api/target", path)); closePicker(); }
+  catch (e) { errEl.textContent = e.message; }
+}
+$("tRecent").addEventListener("click", async e => {
+  const pick = e.target.closest("[data-pick]"), forget = e.target.closest("[data-forget]");
+  if (pick && pick.dataset.pick !== target.current) await choose(pick.dataset.pick, $("tErr"));
+  if (forget) { try { renderTarget(await post("api/target/forget", forget.dataset.forget)); } catch (err) { $("tErr").textContent = err.message; } }
+});
+async function browse(path) {
+  $("pErr").textContent = "";
+  let d;
+  try { d = await (await fetch("api/dirs" + (path ? "?path=" + encodeURIComponent(path) : ""), {cache:"no-store"})).json(); }
+  catch { $("pErr").textContent = "連不上服務"; return; }
+  if (d.error) { if (path) return browse(null); $("pErr").textContent = d.error; return; }
+  pickerPath = d.path;
+  const root = d.path && target.roots.find(r => d.path === r || d.path.startsWith(r + "/"));
+  let crumbs = `<a data-go="">全部</a>`;
+  if (root) {
+    crumbs += ` › <a data-go="${esc(root)}">${esc(pretty(root))}</a>`;
+    let acc = root;
+    for (const part of d.path.slice(root.length).split("/").filter(Boolean)) {
+      acc += "/" + part;
+      crumbs += ` › <a data-go="${esc(acc)}">${esc(part)}</a>`;
+    }
+  }
+  $("pCrumbs").innerHTML = crumbs;
+  $("pDirs").innerHTML = d.dirs.length
+    ? d.dirs.map(x => `<li data-go="${esc(x.path)}">${esc(x.name)}</li>`).join("")
+    : `<li class="none">沒有子資料夾</li>`;
+  $("pPick").disabled = !d.path;
+  $("pPick").textContent = d.path ? `存到「${d.path.split("/").pop()}」` : "存到這個資料夾";
+}
+function openPicker() {
+  $("picker").hidden = false; $("tActions").hidden = true; $("tErr").textContent = "";
+  browse(target.current);
+}
+function closePicker() { $("picker").hidden = true; $("tActions").hidden = false; }
+$("tChange").onclick = openPicker;
+$("pCancel").onclick = closePicker;
+$("pPick").onclick = () => pickerPath && choose(pickerPath, $("pErr"));
+for (const id of ["pCrumbs", "pDirs"]) $(id).addEventListener("click", e => {
+  const go = e.target.closest("[data-go]");
+  if (go) browse(go.dataset.go || null);
+});
+
 async function tick() {
   let s;
   try { s = await (await fetch("api/status", {cache:"no-store"})).json(); }
   catch { $("host").textContent = "連不上服務"; return; }
   $("host").textContent = s.host + (s.paused.length ? ` · 已暫停 ${s.paused.join("、")}` : "");
+  if (s.target) renderTarget(s.target);
   const c = s.card;
+  $("tNote").textContent = c.state !== "idle" && c.output && c.output !== s.target?.current
+    ? `這張卡仍存到 ${pretty(c.output)}，新目標從下一張卡開始`
+    : "插卡後存到這裡，底下依「品牌/型號/日期」分資料夾";
   const names = {idle:"等待插卡", scanning:"讀取相機資訊中", copying:"複製中", ejecting:"退出卡片中"};
   $("cardTitle").textContent = c.state === "idle" ? "等待插卡" : `${names[c.state]}${c.cameras.length ? "：" + c.cameras.join("、") : ""}`;
-  $("cardSub").textContent = c.state === "idle" ? "插卡後會自動開始" : (c.current ? `正在處理 ${c.current}` : (c.label || ""));
+  $("cardSub").textContent = c.state === "idle" ? "插卡後會自動開始" : (c.current ? `正在處理 ${c.current}` : (c.label || "")) + (c.output ? ` → ${pretty(c.output)}` : "");
   const pct = c.totalMb ? Math.min(100, c.doneMb / c.totalMb * 100) : (c.total ? c.done / c.total * 100 : 0);
   $("cardBar").style.width = (c.state === "idle" ? 0 : pct) + "%";
   $("cProg").textContent = c.state === "idle" ? "—" : `${c.done} / ${c.total}（${Math.floor(pct)}%）`;

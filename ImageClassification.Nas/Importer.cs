@@ -5,19 +5,22 @@ namespace ImageClassification.Nas;
 public sealed record ImportResult(int Copied, int Skipped, int Failed, int Deleted, long BytesCopied,
     IReadOnlyCollection<string> Folders, bool Aborted);
 
-/// <summary>把一張卡的 DCIM 分類複製到 {OutputPath}/{品牌}/{型號}/{yyyy-MM-dd}/。</summary>
+/// <summary>把一張卡的 DCIM 分類複製到 {輸出根目錄}/{品牌}/{型號}/{yyyy-MM-dd}/。</summary>
 public sealed class Importer
 {
     private const string Unknown = "Unknown";
     private readonly Settings _settings;
     private readonly bool _dryRun;
     private readonly Status? _status;
+    private readonly string _output;
 
-    public Importer(Settings settings, bool dryRun = false, Status? status = null)
+    /// <param name="outputPath">這張卡的輸出根目錄；null＝設定檔的 OutputPath。</param>
+    public Importer(Settings settings, bool dryRun = false, Status? status = null, string? outputPath = null)
     {
         _settings = settings;
         _dryRun = dryRun;
         _status = status;
+        _output = outputPath ?? settings.OutputPath;
     }
 
     public static string? FindDcim(string cardRoot)
@@ -53,7 +56,7 @@ public sealed class Importer
     {
         var dcim = FindDcim(cardRoot) ?? throw new DirectoryNotFoundException($"{cardRoot} 沒有 DCIM 資料夾");
         var files = ListMedia(dcim);
-        Log.Info($"{cardRoot}: 共 {files.Count} 個檔案，目的地 {_settings.OutputPath}{(_dryRun ? "（演練，不複製）" : "")}");
+        Log.Info($"{cardRoot}: 共 {files.Count} 個檔案，目的地 {_output}{(_dryRun ? "（演練，不複製）" : "")}");
 
         // 第一輪：讀 metadata，建立「同檔名」的相機對照（KCEM4123.ORF 與 KCEM4123.MOV 共用）。
         var infos = new Dictionary<string, MediaInfo>(StringComparer.OrdinalIgnoreCase);
@@ -90,8 +93,8 @@ public sealed class Importer
             var make = camera?.Make ?? Unknown;
             var model = camera?.Model ?? Unknown;
             var taken = info.Taken ?? File.GetLastWriteTime(src);
-            var destDir = Path.Combine(_settings.OutputPath, make, model, taken.ToString("yyyy-MM-dd"));
-            folders.Add(Path.GetRelativePath(_settings.OutputPath, destDir));
+            var destDir = Path.Combine(_output, make, model, taken.ToString("yyyy-MM-dd"));
+            folders.Add(Path.GetRelativePath(_output, destDir));
 
             _status?.FileStarted(Path.GetFileName(src));
             long fileSize = 0;
@@ -163,7 +166,7 @@ public sealed class Importer
 
         if (_dryRun)
         {
-            Log.Info($"[演練] {Path.GetFileName(src)} -> {Path.GetRelativePath(_settings.OutputPath, dest)}");
+            Log.Info($"[演練] {Path.GetFileName(src)} -> {Path.GetRelativePath(_output, dest)}");
             return Outcome.DryRun;
         }
 
@@ -189,7 +192,7 @@ public sealed class Importer
             throw;
         }
 
-        Log.Info($"{name} -> {Path.GetRelativePath(_settings.OutputPath, dest)}");
+        Log.Info($"{name} -> {Path.GetRelativePath(_output, dest)}");
         return Outcome.Copied;
     }
 

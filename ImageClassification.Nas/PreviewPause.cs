@@ -50,43 +50,47 @@ public sealed class PreviewPause
     /// 匯入完成後呼叫。Photos 沒被我們暫停（本來就開著）就立刻登錄新檔；
     /// 被暫停的話，等 ResumeIfIdle 恢復後再一次登錄。
     /// </summary>
-    public void AfterImport(bool copiedAny)
+    public void AfterImport(bool copiedAny, string outputPath)
     {
         _lastActivity = DateTime.Now;
-        if (copiedAny) _indexPending = true;
+        if (copiedAny) _indexPending.Add(outputPath);
         if (_pausedByUs.Count == 0) IndexIfPending();
     }
 
-    private bool _indexPending;
+    /// <summary>有新檔、還沒讓 Photos 登錄的輸出根目錄（換過目標就可能不只一個）。</summary>
+    private readonly HashSet<string> _indexPending = new();
 
     private void IndexIfPending()
     {
-        if (!_indexPending || string.IsNullOrWhiteSpace(_settings.PhotosIndexCommand)) return;
-        var parts = string.Format(_settings.PhotosIndexCommand, _settings.OutputPath)
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (!File.Exists(parts[0])) { _indexPending = false; return; }
+        if (_indexPending.Count == 0) return;
+        // 先切參數再代入路徑：目標資料夾名稱可能有空白。
+        var template = _settings.PhotosIndexCommand.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (template.Length == 0 || !File.Exists(template[0])) { _indexPending.Clear(); return; }
         if (File.Exists(SynoPkg) && Run("is_onoff", "SynologyPhotos") != 0) return; // Photos 沒開，等開了再登錄
-        try
+        foreach (var root in _indexPending.ToList())
         {
-            var psi = new ProcessStartInfo(parts[0]) { RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var a in parts.Skip(1)) psi.ArgumentList.Add(a);
-            using var p = Process.Start(psi)!;
-            p.StandardOutput.ReadToEnd();
-            p.StandardError.ReadToEnd();
-            if (!p.WaitForExit(600_000)) { p.Kill(); Log.Warn("Photos 登錄新檔逾時"); return; }
-            Log.Info(p.ExitCode == 0 ? "已通知 Synology Photos 登錄新照片（之後在背景做縮圖）" : $"Photos 登錄新檔回傳 {p.ExitCode}");
-            _indexPending = p.ExitCode != 0;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"Photos 登錄新檔失敗: {ex.Message}");
+            try
+            {
+                var psi = new ProcessStartInfo(template[0]) { RedirectStandardOutput = true, RedirectStandardError = true };
+                foreach (var a in template.Skip(1)) psi.ArgumentList.Add(a.Replace("{0}", root));
+                using var p = Process.Start(psi)!;
+                p.StandardOutput.ReadToEnd();
+                p.StandardError.ReadToEnd();
+                if (!p.WaitForExit(600_000)) { p.Kill(); Log.Warn($"Photos 登錄 {root} 逾時"); continue; }
+                Log.Info(p.ExitCode == 0 ? $"已通知 Synology Photos 登錄 {root} 的新照片（之後在背景做縮圖）" : $"Photos 登錄 {root} 回傳 {p.ExitCode}");
+                if (p.ExitCode == 0) _indexPending.Remove(root);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Photos 登錄 {root} 失敗: {ex.Message}");
+            }
         }
     }
 
     /// <summary>監看迴圈每輪呼叫：閒置夠久就恢復。</summary>
     public void ResumeIfIdle()
     {
-        if (_pausedByUs.Count == 0) { if (_indexPending && DateTime.Now - _lastActivity > TimeSpan.FromMinutes(1)) IndexIfPending(); return; }
+        if (_pausedByUs.Count == 0) { if (_indexPending.Count > 0 && DateTime.Now - _lastActivity > TimeSpan.FromMinutes(1)) IndexIfPending(); return; }
         if (DateTime.Now - _lastActivity < TimeSpan.FromMinutes(_settings.ResumeAfterIdleMinutes)) return;
         foreach (var pkg in _pausedByUs.ToList())
         {

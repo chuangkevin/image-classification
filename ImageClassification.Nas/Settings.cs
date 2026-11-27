@@ -6,7 +6,10 @@ namespace ImageClassification.Nas;
 /// <summary>sd-import.ini 的設定。檔案不存在時寫出預設值。</summary>
 public sealed class Settings
 {
+    /// <summary>預設輸出根目錄。網頁上選過目標後改用 target.json 記住的那個。</summary>
     public string OutputPath { get; init; } = "/volume1/photo/ImageClassification";
+    /// <summary>網頁上可以選的目標範圍（逗號分隔，只能選這些資料夾底下）。</summary>
+    public string TargetRoots { get; init; } = "/volume1/photo";
     /// <summary>以 glob 樣式比對的卡片掛載點（DSM 會掛在 /volumeUSB{n}/usbshare 或 usbshare{n}）。</summary>
     public string MountGlob { get; init; } = "/volumeUSB*/usbshare*";
     public int ScanIntervalSeconds { get; init; } = 5;
@@ -44,6 +47,7 @@ public sealed class Settings
             var data = new IniData();
             var s = data["Settings"];
             s["OutputPath"] = d.OutputPath;
+            s["TargetRoots"] = d.TargetRoots;
             s["MountGlob"] = d.MountGlob;
             s["ScanIntervalSeconds"] = d.ScanIntervalSeconds.ToString();
             s["DeleteAfterCopy"] = d.DeleteAfterCopy ? "true" : "false";
@@ -73,6 +77,7 @@ public sealed class Settings
         return new Settings
         {
             OutputPath = Get("OutputPath", def.OutputPath),
+            TargetRoots = Get("TargetRoots", def.TargetRoots),
             MountGlob = Get("MountGlob", def.MountGlob),
             ScanIntervalSeconds = int.TryParse(ini["ScanIntervalSeconds"], out var n) && n > 0 ? n : def.ScanIntervalSeconds,
             DeleteAfterCopy = GetBool("DeleteAfterCopy", def.DeleteAfterCopy),

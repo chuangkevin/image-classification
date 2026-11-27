@@ -1,6 +1,9 @@
 [Settings]
-; 分類輸出根目錄：{OutputPath}/{品牌}/{型號}/{yyyy-MM-dd}/
+; 預設分類輸出根目錄：{OutputPath}/{品牌}/{型號}/{yyyy-MM-dd}/
+; 進度網頁可以改選別的資料夾，選擇會記在 target.json（與 history.json 同一層），重啟後沿用
 OutputPath = /volume1/photo/ImageClassification
+; 進度網頁只能選這些資料夾底下的目標（逗號分隔）
+TargetRoots = /volume1/photo
 ; DSM 把 USB 讀卡機掛在 /volumeUSB{n}/usbshare 或 usbshare{n}
 MountGlob = /volumeUSB*/usbshare*
 ScanIntervalSeconds = 5
@@ -21,5 +24,5 @@ BackupRetryMinutes = 60
 PausePackages = SynologyPhotos
 ResumeAfterIdleMinutes = 10
 ; 匯入後讓 Synology Photos 登錄新檔（直接寫檔不會觸發 DSM 檔案事件，不登錄就看不到、也不做縮圖）
-; {0} 換成 OutputPath；留空＝不登錄。Photos 被暫停時，會等恢復後再登錄。
+; {0} 換成這次匯入的儲存目標；留空＝不登錄。Photos 被暫停時，會等恢復後再登錄。
 PhotosIndexCommand = /var/packages/SynologyPhotos/target/usr/bin/synofoto-bin-index-tool -t basic -i {0}

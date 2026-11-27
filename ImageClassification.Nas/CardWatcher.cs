@@ -19,8 +19,9 @@ public sealed class CardWatcher
     public CardWatcher(Settings settings, string appDir)
     {
         _settings = settings;
+        Target.Init(settings, appDir);
         _notifier = new Notifier(settings);
-        _backup = new Backup(settings, _notifier);
+        _backup = new Backup(settings, _notifier, appDir);
         _pause = new PreviewPause(settings, appDir);
         Status.Instance.LoadHistory(Path.Combine(appDir, "history.json"));
         _mounter = new AutoMounter(msg => _notifier.Send(msg));
@@ -29,7 +30,7 @@ public sealed class CardWatcher
 
     public void Run(CancellationToken ct)
     {
-        Log.Info($"監看 {_settings.MountGlob}，每 {_settings.ScanIntervalSeconds} 秒檢查一次；輸出 {_settings.OutputPath}");
+        Log.Info($"監看 {_settings.MountGlob}，每 {_settings.ScanIntervalSeconds} 秒檢查一次；輸出 {Target.Instance.Current}");
         _backup.Start(ct);
         WebUi.Start(_settings.WebPrefix, ct);
         while (!ct.IsCancellationRequested)
@@ -67,20 +68,21 @@ public sealed class CardWatcher
                 Log.Info($"{m.MountPoint}（{m.Device}）沒有 DCIM，略過。");
                 continue;
             }
+            var output = Target.Instance.Current;
             _pause.BeforeImport();
             var copied = false;
-            try { copied = HandleCard(m, ct); }
-            finally { _pause.AfterImport(copied); }
+            try { copied = HandleCard(m, output, ct); }
+            finally { _pause.AfterImport(copied, output); }
         }
 
         _pause.ResumeIfIdle();
     }
 
     /// <summary>回傳是否有新複製的檔案。</summary>
-    private bool HandleCard(Mount m, CancellationToken ct)
+    private bool HandleCard(Mount m, string output, CancellationToken ct)
     {
         var label = $"{m.MountPoint}（{m.Device}）";
-        Log.Info($"偵測到記憶卡 {label}");
+        Log.Info($"偵測到記憶卡 {label}，存到 {output}");
         var count = Importer.ListMedia(Importer.FindDcim(m.MountPoint)!).Count;
         _notifier.Send($"📷 偵測到記憶卡，開始匯入 {count} 個檔案，請先不要拔卡。");
 
@@ -88,8 +90,8 @@ public sealed class CardWatcher
         ImportResult r;
         try
         {
-            Status.Instance.CardScanning(label);
-            r = new Importer(_settings, status: Status.Instance).Import(m.MountPoint, ct);
+            Status.Instance.CardScanning(label, output);
+            r = new Importer(_settings, status: Status.Instance, outputPath: output).Import(m.MountPoint, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -121,7 +123,7 @@ public sealed class CardWatcher
         Status.Instance.CardFinished(r.Aborted ? "中止" : r.Failed > 0 ? "完成，有失敗" : "完成", ejected);
 
         // 備援丟到背景：馬上可以插下一張卡。中止的也要備援已複製的部分。
-        if (r.Copied > 0) _backup.Request();
+        if (r.Copied > 0) _backup.Request(output, r.Folders);
         return r.Copied > 0;
     }
 

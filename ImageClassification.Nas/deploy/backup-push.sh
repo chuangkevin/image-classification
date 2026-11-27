@@ -10,13 +10,17 @@
 # 中斷只會留下暫存資料夾，下次執行先清掉；正式資料夾不會有半個檔案。
 # 同路徑但大小不同的檔案只列在日誌（stderr），不自動處理。
 #
-# 由 sd-import 在每次匯入後呼叫（BackupScript），失敗會定時重試。
+# 由 sd-import 在每次匯入後呼叫（BackupScript），失敗會定時重試。sd-import 會傳：
+#   BACKUP_SRC   這次匯入的儲存目標（優先於 backup.env 裡的 BACKUP_SRC）
+#   BACKUP_DIRS  檔案路徑，每行一個相對於 BACKUP_SRC 的資料夾（品牌/型號/日期），只比對這些；
+#                沒給就比對 BACKUP_SRC 底下全部
 # DRY_RUN=1 只列出會傳哪些檔案；LIMIT=n 只傳前 n 個（測試用）。
 set -eu
 APP=${APP:-/volume1/docker/image-classification}
+CALLER_SRC=${BACKUP_SRC:-}
 # shellcheck disable=SC1091
 . "$APP/backup.env"
-SRC=${BACKUP_SRC:-/volume1/photo/ImageClassification}
+SRC=${CALLER_SRC:-${BACKUP_SRC:-/volume1/photo/ImageClassification}}
 KEY=${BACKUP_KEY:-$APP/backup_ed25519}
 KNOWN=$APP/known_hosts
 DEST_USER=$BACKUP_USER
@@ -44,16 +48,25 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 cd "$SRC"
 
-# 路徑<TAB>大小
-find . -path '*/@eaDir' -prune -o -type f ! -name '*.part' -printf '%P\t%s\n' | sort > "$TMP/local"
-ls -1 | grep -v '^@' > "$TMP/tops" || true
+# 路徑<TAB>大小。tops：要比對的資料夾（相對路徑），目的地只掃這些
+if [ -n "${BACKUP_DIRS:-}" ]; then
+  # 只收相對路徑、不含 ..（資料夾名稱來自 EXIF，已在匯入時清掉 /）
+  grep -v -e '^$' -e '^/' -e '\.\.' "$BACKUP_DIRS" | sort -u > "$TMP/tops" || true
+  while IFS= read -r d; do
+    [ -d "$d" ] && find "$d" -path '*/@eaDir' -prune -o -type f ! -name '*.part' -printf '%p\t%s\n'
+  done < "$TMP/tops" | sort > "$TMP/local"
+else
+  find . -path '*/@eaDir' -prune -o -type f ! -name '*.part' -printf '%P\t%s\n' | sort > "$TMP/local"
+  ls -1 | grep -v '^@' > "$TMP/tops" || true
+fi
 
-# 只列目的地上「本機也有」的品牌資料夾，避免掃整棵樹（舊 NAS 很慢）
+# 只列目的地上 tops 裡的資料夾，避免掃整棵樹（舊 NAS 很慢）
 $R "cd \"$DEST_DIR\" && while IFS= read -r d; do [ -d \"\$d\" ] && find \"\$d\" -path '*/@eaDir' -prune -o -type f -printf '%p\t%s\n'; done; true" \
   < "$TMP/tops" | sort > "$TMP/remote"
 
 # missing：目的地沒有這個路徑；mismatch：路徑相同但大小不同（不處理，只回報）
-awk -F'\t' 'NR==FNR { r[$1]=$2; next } !($1 in r) { print > "'"$TMP/missing.all"'" } ($1 in r) && r[$1] != $2 { print $1 "\t本機 " $2 "\t目的地 " r[$1] > "'"$TMP/mismatch"'" }' \
+# 用 FILENAME 分辨兩個檔案：目的地清單是空的時候（新的日期資料夾）NR==FNR 會把本機清單誤當成目的地。
+awk -F'\t' 'FILENAME == ARGV[1] { r[$1]=$2; next } !($1 in r) { print > "'"$TMP/missing.all"'" } ($1 in r) && r[$1] != $2 { print $1 "\t本機 " $2 "\t目的地 " r[$1] > "'"$TMP/mismatch"'" }' \
   "$TMP/remote" "$TMP/local"
 touch "$TMP/missing.all" "$TMP/mismatch"
 if [ -n "${LIMIT:-}" ]; then head -n "$LIMIT" "$TMP/missing.all"; else cat "$TMP/missing.all"; fi > "$TMP/missing"

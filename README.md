@@ -15,7 +15,7 @@ Auto detect storage and classify.
 1. 服務每 5 秒檢查一次讀卡機。DSM 只在讀卡機插上 USB 時才掛載卡片，換卡不會，所以有新卡沒被掛載時由服務呼叫 `synousbdisk -mount`。卡片以檔案系統的磁碟區序號辨識，退出後還留在讀卡機裡的同一張卡不會被重掛。看到 `DCIM` 就開始。exFAT 卡需要 DSM 的 exFAT Access 套件。
 2. 暫停 `PausePackages`（預設 Synology Photos），匯入時不跟縮圖、人臉辨識搶硬碟。原本就關著的不會被打開。
 3. Telegram 通知「開始匯入 N 個檔案，請先不要拔卡」。
-4. 複製到 `{OutputPath}/{品牌}/{型號}/{yyyy-MM-dd}/`。
+4. 複製到 `{儲存目標}/{品牌}/{型號}/{yyyy-MM-dd}/`。儲存目標預設是 `OutputPath`，可在進度網頁改選（見下方「儲存目標」）。
 5. 全部成功才自動退出卡片，Telegram 通知結果與「可以拔卡」。
 6. 備援丟到背景執行，可以馬上插下一張卡。
 7. 最後一張卡處理完、閒置 `ResumeAfterIdleMinutes` 分鐘（預設 10）沒有新卡，才恢復暫停的套件。連續換卡不會反覆開關。
@@ -37,6 +37,18 @@ Auto detect storage and classify.
 - **DSM 主選單圖示**：`deploy/build-spk.sh` 打包 `SdImport.spk`，以 root 執行 `synopkg install SdImport.spk` 後，DSM 主選單會多一個「記憶卡匯入」，點了開進度網頁。套件只有捷徑，不含服務本身。
 - **手機 App**：進度網頁支援「加入主畫面」。iPhone Safari 會變成全螢幕獨立 App；Android Chrome 在 http 下只會建立捷徑，要完整安裝需要 https。
 
+### 儲存目標
+
+進度網頁最上方的「儲存目標」可以換匯入的資料夾：
+
+- **變更資料夾**：像 File Station 一樣逐層點進去，按「存到…」選定。只能選 `TargetRoots`（預設 `/volume1/photo`）底下已存在的資料夾，不跟隨符號連結，不進 `@eaDir`、`#recycle` 這類系統資料夾。
+- **常用**：選過的資料夾（最多 8 個）和預設的 `OutputPath` 會列成按鈕，點一下就切換，× 移出清單。
+- **記住選擇**：存在設定檔同一層的 `target.json`，服務或 NAS 重啟後沿用。資料夾被刪掉或搬走時改回 `OutputPath`，日誌會記一筆。
+- **下一張卡生效**：正在複製的卡用開始時的目標做完。
+- Photos 登錄與背景備援都跟著每張卡實際用的目標走。
+
+網頁沒有登入，只在區網／tailnet 開放。改目標的 POST 要帶 JSON 與自訂標頭，其他網站的跨站請求會被瀏覽器擋下。
+
 ### 通知
 
 Telegram bot。token 與 chat id 在每次發送時從 `TelegramEnvFile` 讀取（`TELEGRAM_BOT_TOKEN`、`TELEGRAM_HOME_CHANNEL`），不另存副本。DSM 7 的 `synodsmnotify` 標題與內容都只接受內建 i18n 字串，送不了自訂文字，所以不用它。
@@ -46,6 +58,7 @@ Telegram bot。token 與 chat id 在每次發送時從 `TelegramEnvFile` 讀取�
 `deploy/backup-push.sh` 把匯入結果推到另一台機器。目的地主機、帳號、路徑放在 NAS 上的 `backup.env`，範例見 `deploy/backup.env.example`，不進版控。
 
 - **背景執行**：匯入完成只送出請求，不擋下一張卡。執行中又有新請求，跑完會再補一輪。
+- **跟著儲存目標走**：來源是那張卡匯入的目標（`BACKUP_SRC`），只比對那張卡寫入的「品牌/型號/日期」資料夾（`BACKUP_DIRS`），目標是整個照片庫也不會整棵掃。待備援清單存在 `backup-pending.json`，失敗或重啟都不會漏。服務啟動時對預設 `OutputPath` 全量補跑一次。目的地路徑等於「`BACKUP_DEST`/相對路徑」，所以換目標時要選和目的地相同結構的根目錄。
 - **只新增**：比對兩邊的「路徑＋大小」，只傳目的地沒有的檔案。不覆蓋、不刪除。同名但大小不同的只寫進日誌，不自動處理。
 - **分批**：每 `BACKUP_BATCH`（預設 100）個檔案一批，每批附上「路徑＋大小」清單；目的地只搬清單上、大小完全相符的檔案。中斷最多損失一批。
 - **不用 rsync**：DSM 目的地要開「rsync 服務」才允許 rsync over SSH，會改系統設定並開 873 埠。改用 tar 串流。
@@ -73,6 +86,8 @@ NAS 上的位置：
   bin/sd-import       編譯結果（單一執行檔）
   sd-import.ini       設定（第一次從 deploy/sd-import.ini.example 複製）
   backup.env          備援目的地（不進版控）
+  target.json         網頁選的儲存目標與常用清單
+  backup-pending.json 尚未完成的備援（完成後自動刪除）
   logs/sd-import.log  日誌
 ```
 

@@ -8,7 +8,7 @@ public sealed class Status
 
     // 目前這張卡
     private string _state = "idle";          // idle | scanning | copying | ejecting
-    private string? _card;
+    private string? _card, _cardOutput;
     private DateTime? _cardStarted;
     private int _total, _done, _copied, _skipped, _failed;
     private long _totalBytes, _doneBytes, _copiedBytes;
@@ -47,11 +47,11 @@ public sealed class Status
         }
     }
 
-    public void CardScanning(string card)
+    public void CardScanning(string card, string output)
     {
         lock (_gate)
         {
-            _state = "scanning"; _card = card; _cardStarted = DateTime.Now;
+            _state = "scanning"; _card = card; _cardOutput = output; _cardStarted = DateTime.Now;
             _total = _done = _copied = _skipped = _failed = 0;
             _totalBytes = _doneBytes = _copiedBytes = 0;
             _currentFile = null; _cameras = new();
@@ -86,6 +86,7 @@ public sealed class Status
             {
                 at = DateTime.Now,
                 card = _card,
+                output = _cardOutput,
                 cameras = _cameras,
                 result,
                 ejected,
@@ -109,7 +110,7 @@ public sealed class Status
                     Log.Warn($"寫入歷史紀錄失敗: {ex.Message}");
                 }
             }
-            _state = "idle"; _card = null; _currentFile = null;
+            _state = "idle"; _card = null; _cardOutput = null; _currentFile = null;
         }
     }
 
@@ -147,7 +148,7 @@ public sealed class Status
                 host = Environment.MachineName,
                 card = new
                 {
-                    state = _state, label = _card, started = _cardStarted, cameras = _cameras,
+                    state = _state, label = _card, output = _cardOutput, started = _cardStarted, cameras = _cameras,
                     total = _total, done = _done, copied = _copied, skipped = _skipped, failed = _failed,
                     totalMb = Math.Round(_totalBytes / 1048576.0), doneMb = Math.Round(_doneBytes / 1048576.0),
                     current = _currentFile,
@@ -160,6 +161,7 @@ public sealed class Status
                     finished = _backupFinished, failing = _backupFailing, nextRetry = _backupNextRetry,
                 },
                 paused = _paused,
+                target = Target.Instance?.Snapshot(),
                 history = new System.Text.Json.Nodes.JsonArray(_history.Select(n => (System.Text.Json.Nodes.JsonNode?)n.DeepClone()).ToArray()),
                 log = Log.Recent(),
             };
