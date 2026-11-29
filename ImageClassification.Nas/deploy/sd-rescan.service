@@ -1,0 +1,12 @@
+[Unit]
+Description=Rescan NS1081 card reader LUNs for sd-import
+After=sd-import.service
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /volume1/docker/image-classification/usb-rescan.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
